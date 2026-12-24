@@ -331,6 +331,21 @@
     .cat-select{flex:1 1 100%}
     .q-text{font-size:1.7rem}
   }
+  /* ---------- Projector window (index.html?screen=projector) ----------
+     A follower screen driven by the host window: no controls, no scores. */
+  body.screen .controls, body.screen .scorebar, body.screen .view-bottom,
+  body.screen #timer-start, body.screen .reveal-hint{display:none!important}
+  body.screen .tile{pointer-events:none}
+  body.screen .a-hidden .a-text{cursor:default}
+  .fs-btn{
+    position:fixed;right:18px;bottom:18px;z-index:70;display:none;
+    font-family:var(--body);font-size:.8rem;font-weight:600;cursor:pointer;
+    color:var(--parchment-dim);background:var(--charcoal);border:1px solid var(--line);
+    border-radius:9px;padding:9px 14px;
+  }
+  body.screen .fs-btn{display:block}
+  body.screen.is-fs .fs-btn{display:none}
+  #open-proj.connected{border-color:var(--good);color:#dff0e3}
   @media (prefers-reduced-motion:reduce){
     *{animation:none!important;transition:none!important}
   }
@@ -358,6 +373,7 @@
     </div>
     <div class="spacer"></div>
     <span class="progress" id="progress"></span>
+    <button class="ghost-btn" id="open-proj" title="Open a second window for the projector that follows this one">Projector window</button>
     <button class="ghost-btn" id="reset-cat" title="Mark all questions in this category unused again">Reset category</button>
   </div>
 
@@ -418,6 +434,8 @@
 
 <!-- full-screen TIME! flash (shown briefly when the timer hits zero) -->
 <div class="time-flash" id="time-flash"><span>TIME!</span></div>
+<!-- projector window only: browsers need a click inside the window to go full screen -->
+<button class="fs-btn" id="fs-btn">Full screen <span class="kbd">F</span></button>
 
 <script src="quiz-data.js"></script>
 <script>
@@ -436,6 +454,9 @@
   const SKEY = 'biblequiz:'+BOOK;          // used-questions + scores
   // Scores + used marks live in localStorage so closing the tab or a browser
   // crash mid-quiz loses nothing. Use "New quiz" to clear them.
+  // ?screen=projector -> a follower window that mirrors the host window
+  const IS_SCREEN = new URLSearchParams(location.search).get('screen')==='projector';
+  if(IS_SCREEN) document.body.classList.add('screen');
   let state = loadState();
   function loadState(){
     let s=null;
@@ -443,7 +464,10 @@
     s = s || {};
     return {used:s.used||{}, scores:s.scores||[], mode:'proj', step:s.step||10};
   }
-  function save(){ try{localStorage.setItem(SKEY,JSON.stringify(state));}catch(e){} }
+  function save(){
+    if(IS_SCREEN) return;                 // the projector window never writes saved data
+    try{localStorage.setItem(SKEY,JSON.stringify(state));}catch(e){}
+  }
 
   /* ---------- header text ---------- */
   $('#church-name').textContent = QUIZ_META.church || '';
@@ -469,7 +493,7 @@
     const host = m==='host';
     modeHost.setAttribute('aria-pressed',host);
     modeProj.setAttribute('aria-pressed',!host);
-    modePill.textContent = host?'Host':'Projection';
+    modePill.textContent = IS_SCREEN?'Projector':(host?'Host':'Projection');
     modePill.className = 'mode-pill '+(host?'host':'proj');
     $('#scorebar').classList.toggle('on', host);     // scoreboard host-only
     // re-apply answer visibility if a question is open
@@ -487,6 +511,7 @@
   try{ hostUnlocked = sessionStorage.getItem(HKEY)==='1'; }catch(e){}
   function rememberUnlock(){ try{sessionStorage.setItem(HKEY,'1');}catch(e){} }
   function requestHost(){
+    if(IS_SCREEN) return;
     if(hostUnlocked){ setMode('host'); return; }
     const entry = prompt('Enter the moderator password to open Host view\n(answers will be visible \u2014 don\u2019t project this screen):');
     if(entry===null) return;                 // cancelled -> stay where we are
@@ -512,7 +537,8 @@
       board.classList.add('single');
       $('#cat-sub').textContent = 'Tap to show the round instructions on screen.';
       const t=el('button','tile'); t.innerHTML='<span class="num">View round instructions</span>';
-      t.addEventListener('click',()=>openQuestion(0));
+      t.addEventListener('click',()=>{ if(!IS_SCREEN) openQuestion(0); });
+      if(IS_SCREEN) t.tabIndex=-1;
       board.appendChild(t);
     }else{
       board.classList.remove('single');
@@ -521,11 +547,13 @@
         const t=el('button','tile'+(used.includes(i)?' used':''));
         t.innerHTML='<span class="num">'+(i+1)+'</span>';
         t.setAttribute('aria-label','Question '+(i+1)+(used.includes(i)?' (used)':''));
-        t.addEventListener('click',()=>openQuestion(i));
+        t.addEventListener('click',()=>{ if(!IS_SCREEN) openQuestion(i); });   // projector only follows
+        if(IS_SCREEN) t.tabIndex=-1;
         board.appendChild(t);
       });
     }
     updateProgress();
+    broadcast();
   }
   function updateProgress(){
     if(curCat.isInstruction){$('#progress').textContent='';return;}
@@ -542,11 +570,13 @@
 
   /* ---------- question view ---------- */
   const view=$('#view'); let viewOpen=false; let curIdx=-1; let curAnswerHTML='';
+  let openKey='';           // category:index of the open question
+  let roomRevealed=false;   // has the answer been revealed to the room?
   const LONG_TEXT=220;   // characters (question + answer) before using smaller type
   const aWrap=$('#a-wrap');
 
   function openQuestion(i){
-    curIdx=i;
+    curIdx=i; openKey=curCat.id+':'+i;
     const item=curCat.items[i];
     $('#q-badge').textContent = curCat.isInstruction ? '\u2731' : ('Q'+(i+1));
     $('#q-cat').textContent = curCat.label;
@@ -556,29 +586,45 @@
     // instruction cards: show the "answer" (the rules) immediately, hide the Reveal button
     const isInstr = !!curCat.isInstruction;
     $('#reveal-btn').style.display = isInstr ? 'none' : '';
-    $('#a-wrap').querySelector('.a-label').textContent = isInstr ? 'Instructions' : 'Answer';
+    roomRevealed = isInstr;   // instructions are always on screen
     resetTimer();
     $('#timer').classList.toggle('on', !isInstr);   // timer on every question, started manually
     view.classList.add('open'); viewOpen=true;
-    applyAnswerVisibility(isInstr);
-    $('#back-btn').focus();
+    applyAnswerVisibility();
+    if(!IS_SCREEN) $('#back-btn').focus();
+    broadcast();
   }
-  function applyAnswerVisibility(forceShow){
-    const isInstr = !!curCat.isInstruction || forceShow===true;
-    // Host always sees the answer. Projection hides until revealed. Instructions always show.
-    if(state.mode==='host' || isInstr) reveal();
+  // Host always sees the answer. Projection shows it only once revealed to the room.
+  function applyAnswerVisibility(){
+    if(state.mode==='host' || roomRevealed) showAnswer();
     else hideAnswer();
+    paintRoomStatus();
+  }
+  function showAnswer(){
+    aWrap.classList.remove('a-hidden');
+    $('#a-text').innerHTML=curAnswerHTML;
   }
   function hideAnswer(){
     aWrap.classList.add('a-hidden');
     $('#a-text').innerHTML='';            // nothing to read, measure or guess from
   }
+  // tell the host what the room can see
+  function paintRoomStatus(){
+    const lbl=aWrap.querySelector('.a-label');
+    if(curCat.isInstruction) lbl.textContent='Instructions';
+    else if(state.mode==='host' && projConnected)
+      lbl.textContent = roomRevealed ? 'Answer \u00b7 shown on projector' : 'Answer \u00b7 hidden on projector';
+    else lbl.textContent='Answer';
+    $('#reveal-btn').innerHTML=(roomRevealed?'Answer revealed':'Reveal answer')+' <span class="kbd">Space</span>';
+  }
+  // reveal the answer to the room (this window and the projector window)
   function reveal(){
-    aWrap.classList.remove('a-hidden');
-    $('#a-text').innerHTML=curAnswerHTML;
+    if(IS_SCREEN) return;
+    roomRevealed=true; applyAnswerVisibility(); broadcast();
   }
   function closeView(){
-    view.classList.remove('open'); viewOpen=false; stopTimer();
+    view.classList.remove('open'); viewOpen=false; openKey=''; stopTimer();
+    broadcast();
   }
   function markUsedAndReturn(){
     if(!curCat.isInstruction){
@@ -591,7 +637,7 @@
   $('#back-btn').addEventListener('click',closeView);
   $('#reveal-btn').addEventListener('click',reveal);
   $('#mark-done-btn').addEventListener('click',markUsedAndReturn);
-  // click on the blurred answer also reveals (projection convenience)
+  // click on the hidden answer also reveals (projection convenience)
   aWrap.addEventListener('click',()=>{ if(aWrap.classList.contains('a-hidden')) reveal(); });
 
   /* ---------- timer (manual start, default 7s, click again for +5s) ---------- */
@@ -604,6 +650,15 @@
     $('#timer-num').textContent=tRemain;
     arc.style.strokeDashoffset = CIRC*(1 - tRemain/tTotal);
     timerEl.classList.toggle('warn', tRemain<=2 && tRemain>0);
+    broadcast();
+  }
+  // projector window: show the host's timer exactly (it never runs its own)
+  function applyTimer(t){
+    stopTimer(); tRemain=t.remain; tTotal=t.total;
+    timerEl.classList.toggle('on', !!t.on);
+    timerEl.classList.remove('done','warn');
+    if(t.done){ timerEl.classList.add('done'); $('#timer-num').textContent='Time'; arc.style.strokeDashoffset=0; }
+    else paintTimer();
   }
   function resetTimer(){
     stopTimer(); tRemain=TIMER_DEFAULT; tTotal=TIMER_DEFAULT;
@@ -634,7 +689,11 @@
     $('#timer-num').textContent='Time';
     arc.style.strokeDashoffset=0;            // full red ring
     setTimerLabel('Restart timer');
-    // brief full-screen flash so the whole room registers it
+    showFlash();
+    broadcast(); send({type:'flash'});
+  }
+  // brief full-screen flash so the whole room registers it
+  function showFlash(){
     const fl=$('#time-flash');
     fl.classList.add('show');
     setTimeout(()=>fl.classList.remove('show'),1100);
@@ -691,9 +750,90 @@
     }
   });
 
+  /* ---------- projector window sync ----------
+     The host window sends a small snapshot of what the room should see
+     (category, open question, revealed?, timer, used marks) on every change.
+     Sent over BroadcastChannel (same browser, any tab) and also straight to the
+     window it opened via postMessage (covers opening index.html from disk). */
+  const CHANNEL = ('BroadcastChannel' in window) ? new BroadcastChannel(SKEY) : null;
+  const TARGET_ORIGIN = (location.origin && location.origin!=='null') ? location.origin : '*';
+  let projWin=null, projConnected=false, bcastQueued=false;
+  const seenMsg=new Set();
+  function send(msg){
+    msg.app='biblequiz'; msg.key=SKEY;
+    msg.id=Math.random().toString(36).slice(2)+Date.now().toString(36);
+    if(CHANNEL) CHANNEL.postMessage(msg);
+    const w = IS_SCREEN ? window.opener : projWin;
+    try{ if(w && !w.closed) w.postMessage(msg, TARGET_ORIGIN); }catch(e){}
+  }
+  function snapshot(){
+    return {cat:curCat.id, open:viewOpen, idx:curIdx, revealed:roomRevealed, used:state.used,
+            timer:{remain:tRemain, total:tTotal, on:timerEl.classList.contains('on'),
+                   done:timerEl.classList.contains('done')}};
+  }
+  // many changes happen together (open question + reset timer...): send one snapshot
+  function broadcast(){
+    if(IS_SCREEN || bcastQueued) return;
+    bcastQueued=true;
+    queueMicrotask(()=>{ bcastQueued=false; send({type:'state', s:snapshot()}); });
+  }
+  function applySnapshot(s){
+    const cat=CATEGORIES.find(c=>c.id===s.cat);
+    if(cat && cat!==curCat){ curCat=cat; catSel.value=cat.id; }
+    state.used=s.used||{};
+    renderBoard();
+    if(s.open && curCat.items[s.idx]){
+      if(!viewOpen || openKey!==curCat.id+':'+s.idx) openQuestion(s.idx);
+      roomRevealed=!!s.revealed; applyAnswerVisibility();
+      applyTimer(s.timer);
+    }else if(viewOpen){ closeView(); }
+  }
+  function paintProjButton(){
+    const b=$('#open-proj');
+    b.classList.toggle('connected', projConnected);
+    b.textContent = projConnected ? 'Projector connected \u2713' : 'Projector window';
+    if(viewOpen) paintRoomStatus();
+  }
+  function onMessage(m){
+    if(!m || m.app!=='biblequiz' || m.key!==SKEY || seenMsg.has(m.id)) return;
+    seenMsg.add(m.id); if(seenMsg.size>500) seenMsg.clear();
+    if(IS_SCREEN){
+      if(m.type==='state') applySnapshot(m.s);
+      else if(m.type==='flash') showFlash();
+      else if(m.type==='ping') send({type:'hello'});
+    }else{
+      if(m.type==='hello'){ projConnected=true; paintProjButton(); send({type:'state', s:snapshot()}); }
+      else if(m.type==='bye'){ projConnected=false; paintProjButton(); }
+    }
+  }
+  if(CHANNEL) CHANNEL.onmessage = e=>onMessage(e.data);
+  window.addEventListener('message', e=>{
+    if(e.source && (e.source===projWin || e.source===window.opener)) onMessage(e.data);
+  });
+
+  $('#open-proj').addEventListener('click',()=>{
+    const url = location.pathname + '?screen=projector';
+    // reuse the projector window if it's already open (don't reload it)
+    let w=null;
+    try{ w = window.open('', 'biblequiz-projector', 'popup,width=1280,height=720'); }catch(e){}
+    try{ if(w && (w.location.href==='about:blank' || !w.location.search.includes('screen=projector'))) w.location.href=url; }
+    catch(e){ w = window.open(url, 'biblequiz-projector', 'popup,width=1280,height=720'); }
+    if(!w){ alert('The browser blocked the projector window. Allow pop-ups for this site and try again.'); return; }
+    projWin=w; w.focus();
+    send({type:'ping'});   // an already-open projector replies and gets the current screen
+  });
+
+  if(IS_SCREEN){
+    const goFs=()=>{ if(!document.fullscreenElement) document.documentElement.requestFullscreen?.().catch(()=>{}); else document.exitFullscreen?.(); };
+    $('#fs-btn').addEventListener('click',goFs);
+    document.addEventListener('fullscreenchange',()=>document.body.classList.toggle('is-fs', !!document.fullscreenElement));
+    document.addEventListener('keydown',e=>{ if(e.key==='f'||e.key==='F'){ e.preventDefault(); goFs(); } });
+    window.addEventListener('pagehide',()=>send({type:'bye'}));
+  }
+
   /* ---------- keyboard shortcuts ---------- */
   document.addEventListener('keydown',(e)=>{
-    if(!viewOpen) return;
+    if(!viewOpen || IS_SCREEN) return;
     if(e.key==='Escape'){e.preventDefault();closeView();}
     else if(e.key===' '){e.preventDefault(); if(!curCat.isInstruction) reveal();}
     else if(e.key==='Enter'){e.preventDefault();markUsedAndReturn();}
@@ -704,8 +844,10 @@
   paintStep();
   renderTeams();
   // Safety default: start in Projection unless Host was already unlocked this session.
-  setMode(hostUnlocked ? 'host' : 'proj');
+  setMode(hostUnlocked && !IS_SCREEN ? 'host' : 'proj');
   renderBoard();
+  if(IS_SCREEN) send({type:'hello'});   // ask the host window for the current screen
+  else send({type:'ping'});             // find a projector window that is already open
 })();
 </script>
 </body>

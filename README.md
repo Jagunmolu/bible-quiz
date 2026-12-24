@@ -20,8 +20,30 @@ one data file, and a script that builds the data file from a spreadsheet.
 Open `index.html` in any browser. No build step. Works offline (the fonts
 fall back to standard system fonts without internet).
 
-For a projector setup: open the file on the projector and leave it in
-**Projection**; open it again on your laptop and switch to **Host**.
+For a projector setup, see **Projector window** below: one laptop drives
+both screens.
+
+## Projector window (one laptop, two screens)
+
+The usual setup: the laptop is connected to the projector as an **extended
+display** (Windows: press `Win+P` and choose **Extend**).
+
+1. Open the quiz on the laptop and switch to **Host view**.
+2. Click **Projector window**. A second window opens.
+3. Drag that window onto the projector screen and click **Full screen**
+   (or press **F**) inside it.
+4. Run the quiz from the laptop. The projector follows you: the board and
+   used tiles, the open question, the timer and the TIME! flash. The answer
+   appears on the projector only when you press **Reveal** (Space).
+
+The projector window has no buttons, no scores and no password, and it can't
+change anything. In Host view the answer label shows **hidden on projector**
+or **shown on projector**, so you always know what the room can see, and the
+button turns green (**Projector connected**) while the link is working.
+
+If the projector window is closed or reloaded, it catches up with the host
+immediately. If pop-ups are blocked, allow them for the site and click
+**Projector window** again.
 
 ---
 
