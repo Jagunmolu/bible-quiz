@@ -24,10 +24,14 @@ INPUT FORMAT  (one row per question)
   CATEGORY_MAP below. Add to it if you invent new categories. Any code not
   in the map is title-cased and appended after the known ones.
 
-  A category whose code/label contains "recit" (or is listed in
-  INSTRUCTION_CATEGORIES) is treated as an INSTRUCTION round: it renders as a
-  single card that shows its text immediately (no hidden answer, no number grid).
-  For those rows, put the round title in `question` and the rules in `answer`.
+  Optional `instruction` column: put yes/true/1 on a row to make its category an
+  INSTRUCTION round (a single card that shows its text immediately - no hidden
+  answer, no number grid). For those rows, put the round title in `question` and
+  the rules in `answer`. Category names alone never make an instruction round.
+
+  The script also CHECKS the questions and prints warnings for: duplicate
+  questions, fill-in-the-gap rows whose number of blanks (____) doesn't match
+  the number of answers, and True/False answers that don't start with TRUE/FALSE.
 ==================================================================
 """
 
@@ -230,6 +234,37 @@ def build(rows, sort_by_sn=False, shuffle=False, seed=None):
     return cats, errors
 
 
+BLANK_RE = re.compile(r"_{3,}")
+
+
+def validate(rows):
+    """Catch common authoring mistakes. Returns a list of warning strings."""
+    warnings = []
+    seen = {}
+    for i, row in enumerate(rows, start=2):  # row 1 = header
+        q = pick(row, "question", "q", "prompt")
+        a = pick(row, "answer", "a", "ans")
+        cat = pick(row, "category", "cat", "type")
+        if not q or not cat:
+            continue
+        label = resolve_category(cat)[1]
+        # "Spell the word" style prompts repeat on purpose; key on the answer for them
+        key = (label, q.lower() if label != "Spelling" else a.lower())
+        if key in seen:
+            warnings.append(f"row {i}: duplicate of row {seen[key]} in {label}")
+        else:
+            seen[key] = i
+        if label == "Fill in the Gap":
+            blanks = len(BLANK_RE.findall(q))
+            answers = len([x for x in re.split(r"[;,]", a) if x.strip()])
+            if blanks and blanks != answers:
+                warnings.append(f"row {i}: fill-in-the-gap has {blanks} blank(s) but "
+                                f"{answers} answer(s) - check them")
+        if label == "True or False" and not re.match(r"(?i)^(true|false)\b", a):
+            warnings.append(f"row {i}: True/False answer should start with TRUE or FALSE")
+    return warnings
+
+
 def render_js(cats, meta):
     lines = []
     lines.append("/* ============================================================")
@@ -265,6 +300,12 @@ def render_js(cats, meta):
 
 
 def main():
+    # Windows consoles default to a legacy code page that can't print the
+    # check mark / bullet characters used in the report below.
+    try:
+        sys.stdout.reconfigure(encoding="utf-8")
+    except (AttributeError, ValueError):
+        pass
     ap = argparse.ArgumentParser(description="Build quiz-data.js from CSV/Excel.")
     ap.add_argument("input", help="Path to .csv or .xlsx question bank")
     ap.add_argument("--out", default="quiz-data.js", help="Output JS file (default: quiz-data.js)")
@@ -291,8 +332,10 @@ def main():
     if not rows:
         sys.exit("ERROR: no data rows found. Is the header row present?")
 
-    cats, errors = build(rows, sort_by_sn=args.sort_by_sn,
+    errors = validate(rows)
+    cats, build_errors = build(rows, sort_by_sn=args.sort_by_sn,
                          shuffle=args.shuffle, seed=args.seed)
+    errors += build_errors
     if not cats:
         sys.exit("ERROR: no usable questions found. Check your 'category', "
                  "'question', and 'answer' columns.")

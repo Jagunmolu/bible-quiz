@@ -9,18 +9,48 @@ one data file, and a script that builds the data file from a spreadsheet.
 |---|---|
 | `index.html` | The whole app. Open it in a browser. |
 | `quiz-data.js` | The questions (generated — see below). |
-| `build_quiz_data.py` | Converts a CSV/Excel question bank into `quiz-data.js`. |
-| `hebrews_questions.csv` | Example question bank you can copy and edit. |
+| `build_quiz_data.py` | Converts a CSV/Excel question bank into `quiz-data.js`, and checks it for common mistakes. |
+| `csv_to_word.py` | Turns a question CSV into a Word document for the superintendent to review. |
+| `acts_quiz_*.csv` | Acts question banks (`*_reviewed.csv` = approved by the superintendent). |
+| `hebrews_questions.csv` | Older example question bank (Hebrews). |
 | `logo.png` | Church seal. |
 
 ## Running it
 
-Open `index.html` in any browser. No build step, works offline.
+Open `index.html` in any browser. No build step. Works offline (the fonts
+fall back to standard system fonts without internet).
 
 For a projector setup: open the file on the projector and leave it in
 **Projection**; open it again on your laptop and switch to **Host**.
 
 ---
+
+## 0. Building the live quiz (the exact commands)
+
+`quiz-data.js` is always **generated** - never edit it by hand (re-running the
+build would silently undo the edit). Keep the command for the live set here so
+anyone can rebuild exactly the same file (same seed = same tile order):
+
+    # Acts 15-28 (once the superintendent has approved the reviewed CSV)
+    python build_quiz_data.py acts_quiz_15_28_reviewed.csv --book "Acts 15 - 28" --shuffle --seed 1528
+
+    # Acts 1-14 (seed recorded from now on; the earlier live order wasn't reproducible)
+    python build_quiz_data.py acts_quiz_1_14_reviewed.csv --book "Acts 1 - 14" --shuffle --seed 114
+
+Use `--book` for the passage; leave `--title` as its default ("Bible Quiz"),
+because the header shows *title - book* (setting both to "Acts 1 - 14" shows
+it twice).
+
+Review workflow for a new set:
+
+1. Draft the CSV, then make the review document:
+   `python csv_to_word.py acts_quiz_15_28.csv --out acts_quiz_15_28.docx`
+2. The superintendent reviews; save the approved version as `*_reviewed.csv`.
+3. Build with the command above. Read any **warnings** it prints (duplicates,
+   fill-in-the-gap blanks that don't match the answers, True/False answers
+   that don't start with TRUE/FALSE) and fix them in the CSV.
+4. Commit with a message saying what changed (e.g. "Acts 15-28: apply
+   superintendent review"), then push to redeploy.
 
 ## 1. Updating questions from a spreadsheet (no more editing JS by hand)
 
@@ -51,10 +81,11 @@ title-cased. To change or add codes, edit `CATEGORY_MAP` near the top of
 **Line breaks inside a cell:** type a literal \n where you want a break
 (handy for the Recitation rules). The script turns it into a real line break.
 
-**Instruction rounds (like Recitation):** any category whose code contains
-`recit` is treated as an instructions card — it shows one card with the text
-visible immediately, instead of a numbered grid with hidden answers. Put the
-round title in `question` and the rules in `answer`.
+**Instruction rounds (a rules card):** add an `instruction` column and put
+`yes` on the row. That category then shows one card with the text visible
+immediately, instead of a numbered grid with hidden answers. Put the round
+title in `question` and the rules in `answer`. Without that column every
+category - Recitation included - is a normal numbered question grid.
 
 ### Shuffling the question order
 
@@ -122,14 +153,24 @@ to defend against someone deliberately digging through the code.
 | Scoreboard | Visible | Hidden |
 | Password | Required to enter | None (default view) |
 
-Used-question marks and scores survive a refresh within the same browser session.
+Used-question marks, scores and the points-per-click choice are saved in the
+browser, so they survive a refresh, closing the tab, or a crash. Click
+**New quiz** (next to the scores) to clear them before a new event. The Host
+password is remembered only until the tab is closed.
+
+In Projection the answer is **not on the page at all** until you reveal it - a
+plain placeholder is shown instead, so its length can't give it away (e.g. a
+short TRUE vs a long FALSE: ... correction).
+
+Long questions use smaller text, and the question screen scrolls if it still
+doesn't fit (small projectors).
 
 ## Keyboard shortcuts (when a question is open)
 
 - **Space** — reveal the answer (projection)
 - **Enter** — mark the question used and return to the board
 - **Esc** — return without marking it used
-- **T** — start the 5-second timer (press again for +5s)
+- **T** — start the 7-second timer (press again for +5s)
 
 ## Timer
 
@@ -140,8 +181,15 @@ full-screen **TIME!** flashes briefly so the whole room sees it. Click
 
 ## Scoring
 
-Host view has a scoreboard. Add teams, tap +/− (steps of 5 to match the round
-rules), click a name to rename.
+Host view has a scoreboard. Each question is worth **10 marks**, with partial
+credit possible:
+
+- Choose the **points per click** with the 1 / 5 / 10 switch: **10** for full
+  marks, **5** for half marks, **1** for fine adjustments. The +/− buttons
+  show the current step (e.g. +10). Scores never go below 0.
+- Click a team's **score** to type an exact number (e.g. 7 for a partly
+  correct answer).
+- Click a team's **name** to rename it; **×** removes the team.
 
 ---
 

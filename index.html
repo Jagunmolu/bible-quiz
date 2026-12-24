@@ -188,6 +188,11 @@
     animation:fade .22s ease both;
   }
   .view.open{display:flex}
+  /* never clip a long question/answer on a small projector: scroll instead */
+  .view{overflow-y:auto}
+  /* long question + answer (e.g. a long fill-in-the-gap verse): smaller type */
+  .view.long .q-text{font-size:clamp(1.4rem,3.1vw,2.5rem)}
+  .view.long .a-text{font-size:clamp(1.1rem,2.3vw,1.8rem)}
   @keyframes fade{from{opacity:0}to{opacity:1}}
 
   .view-top{
@@ -223,13 +228,21 @@
     line-height:1.3;color:var(--gold-soft);white-space:pre-wrap;
   }
   /* hidden state for projection */
-  .a-hidden .a-text,.a-hidden .a-label{filter:blur(18px);opacity:.25;user-select:none;transition:.3s}
+  /* While hidden, the real answer is NOT in the page at all (so its length can't
+     give it away, e.g. TRUE vs FALSE: ...). A fixed-size placeholder stands in. */
+  .a-hidden .a-label{opacity:.35}
+  .a-hidden .a-text{
+    min-height:2.6em;border:1px dashed var(--line);border-radius:12px;
+    background:repeating-linear-gradient(135deg,rgba(255,255,255,.02) 0 12px,transparent 12px 24px);
+    cursor:pointer;
+  }
   .reveal-hint{
-    position:absolute;inset:0;display:grid;place-items:center;
+    position:absolute;inset:1.6rem 0 0 0;display:flex;align-items:center;justify-content:center;
+    gap:8px;flex-wrap:wrap;pointer-events:none;
     font-family:var(--body);font-size:1rem;font-weight:600;color:var(--parchment-dim);
     letter-spacing:.04em;
   }
-  .a-hidden .reveal-hint{display:grid}
+  .a-hidden .reveal-hint{display:flex}
   .a-wrap:not(.a-hidden) .reveal-hint{display:none}
 
   .view-bottom{
@@ -297,11 +310,18 @@
     margin-top:24px;padding-top:18px;border-top:1px solid var(--line);
   }
   .scorebar.on{display:flex}
+  /* keep the scores in view while scrolling a long board */
+  .scorebar{position:sticky;bottom:0;z-index:5;background:var(--ink);padding-bottom:14px}
   .scorebar .lbl{font-size:.7rem;letter-spacing:.2em;text-transform:uppercase;color:var(--muted);font-weight:600}
   .team{display:inline-flex;align-items:center;gap:8px;background:var(--charcoal);border:1px solid var(--line);border-radius:10px;padding:6px 8px 6px 14px}
   .team .name{font-size:.85rem;font-weight:600;color:var(--parchment)}
   .team .pts{font-family:var(--display);font-weight:700;font-size:1.3rem;color:var(--gold-soft);min-width:28px;text-align:center}
-  .team button{width:26px;height:26px;border-radius:7px;border:1px solid var(--line);background:var(--charcoal-2);color:var(--parchment-dim);font-weight:700;cursor:pointer;font-size:1rem;line-height:1}
+  .team .pts{cursor:pointer}
+  .team .pts:hover{text-decoration:underline dotted}
+  .team .del{border:0!important;background:transparent!important;color:var(--muted)!important;width:20px!important}
+  .team .del:hover{color:var(--red)!important}
+  .seg.step button{padding:6px 11px;font-size:.78rem}
+  .team button{min-width:26px;padding:0 6px;width:auto;height:26px;border-radius:7px;border:1px solid var(--line);background:var(--charcoal-2);color:var(--parchment-dim);font-weight:700;cursor:pointer;font-size:1rem;line-height:1}
   .team button:hover{color:var(--parchment);border-color:var(--muted)}
 
   /* mobile niceties */
@@ -323,7 +343,7 @@
     <div class="seal"><img id="seal-img" src="logo.png" alt="Okota Baptist Church seal" onerror="this.style.display='none'"></div>
     <div class="mast-titles">
       <div class="eyebrow" id="church-name">Okota Baptist Church</div>
-      <h1 id="quiz-title">Bible Quiz &mdash; <span class="book" id="book-name">Hebrews</span></h1>
+      <h1 id="quiz-title">Bible Quiz &mdash; <span class="book" id="book-name"></span></h1>
     </div>
     <span class="mode-pill" id="mode-pill">Host</span>
   </header>
@@ -351,6 +371,14 @@
     <span class="lbl">Scores</span>
     <div id="teams"></div>
     <button class="ghost-btn" id="add-team">+ Team</button>
+    <span class="lbl">Per click</span>
+    <div class="seg step" role="group" aria-label="Points per click" title="Points added or removed per click (10 = full marks)">
+      <button data-step="1" aria-pressed="false">1</button>
+      <button data-step="5" aria-pressed="false">5</button>
+      <button data-step="10" aria-pressed="true">10</button>
+    </div>
+    <div class="spacer"></div>
+    <button class="ghost-btn" id="new-quiz" title="Clear all scores and used marks for this quiz">New quiz</button>
   </div>
 
 </div>
@@ -364,7 +392,7 @@
     <div class="timer" id="timer">
       <div class="ring">
         <svg width="84" height="84" viewBox="0 0 84 84"><circle cx="42" cy="42" r="38" stroke="#34343E" stroke-width="5" fill="none"></circle><circle id="timer-arc" cx="42" cy="42" r="38" stroke="#C9A227" stroke-width="5" fill="none" stroke-linecap="round"></circle></svg>
-        <span class="tnum" id="timer-num">7</span>
+        <span class="tnum" id="timer-num"></span>
       </div>
       <button class="ghost-btn" id="timer-start">Start timer <span class="kbd">T</span></button>
     </div>
@@ -406,12 +434,16 @@
   /* ---------- state (persisted) ---------- */
   const BOOK = (QUIZ_META.book||'quiz').toLowerCase().replace(/\s+/g,'-');
   const SKEY = 'biblequiz:'+BOOK;          // used-questions + scores
+  // Scores + used marks live in localStorage so closing the tab or a browser
+  // crash mid-quiz loses nothing. Use "New quiz" to clear them.
   let state = loadState();
   function loadState(){
-    try{const s=JSON.parse(sessionStorage.getItem(SKEY));if(s)return s;}catch(e){}
-    return {used:{}, scores:[], mode:'proj'};   // safe default: Projection
+    let s=null;
+    try{ s=JSON.parse(localStorage.getItem(SKEY)) || JSON.parse(sessionStorage.getItem(SKEY)); }catch(e){}
+    s = s || {};
+    return {used:s.used||{}, scores:s.scores||[], mode:'proj', step:s.step||10};
   }
-  function save(){ try{sessionStorage.setItem(SKEY,JSON.stringify(state));}catch(e){} }
+  function save(){ try{localStorage.setItem(SKEY,JSON.stringify(state));}catch(e){} }
 
   /* ---------- header text ---------- */
   $('#church-name').textContent = QUIZ_META.church || '';
@@ -449,13 +481,17 @@
      (or defaults below). NOTE: a static page can't keep a true secret - this
      guards against accidental projection, not a determined source-reader. */
   const HOST_PW = (QUIZ_META.hostPassword || 'okota');
-  let hostUnlocked = (state.mode==='host'); // if we reload in host mode, stay unlocked for the session
+  // Unlock lasts for this browser tab session only (not stored with the scores).
+  const HKEY = SKEY+':host';
+  let hostUnlocked = false;
+  try{ hostUnlocked = sessionStorage.getItem(HKEY)==='1'; }catch(e){}
+  function rememberUnlock(){ try{sessionStorage.setItem(HKEY,'1');}catch(e){} }
   function requestHost(){
     if(hostUnlocked){ setMode('host'); return; }
     const entry = prompt('Enter the moderator password to open Host view\n(answers will be visible \u2014 don\u2019t project this screen):');
     if(entry===null) return;                 // cancelled -> stay where we are
     if(entry===HOST_PW){
-      hostUnlocked=true; setMode('host');
+      hostUnlocked=true; rememberUnlock(); setMode('host');
     }else{
       alert('Incorrect password. Staying in Projection view.');
       setMode('proj');
@@ -505,7 +541,8 @@
   });
 
   /* ---------- question view ---------- */
-  const view=$('#view'); let viewOpen=false; let curIdx=-1;
+  const view=$('#view'); let viewOpen=false; let curIdx=-1; let curAnswerHTML='';
+  const LONG_TEXT=220;   // characters (question + answer) before using smaller type
   const aWrap=$('#a-wrap');
 
   function openQuestion(i){
@@ -514,16 +551,14 @@
     $('#q-badge').textContent = curCat.isInstruction ? '\u2731' : ('Q'+(i+1));
     $('#q-cat').textContent = curCat.label;
     $('#q-text').innerHTML = fmt(item.q);
-    $('#a-text').innerHTML = fmt(item.a);
+    curAnswerHTML = fmt(item.a);
+    view.classList.toggle('long', (item.q.length + item.a.length) > LONG_TEXT);
     // instruction cards: show the "answer" (the rules) immediately, hide the Reveal button
     const isInstr = !!curCat.isInstruction;
     $('#reveal-btn').style.display = isInstr ? 'none' : '';
     $('#a-wrap').querySelector('.a-label').textContent = isInstr ? 'Instructions' : 'Answer';
     resetTimer();
-    $('#timer').classList.toggle('on', !isInstr && curCat.id==='recitation' ? false : false); // timer is opt-in; shown below
-    // Timer available on every question, started manually:
-    $('#timer').classList.add('on');
-    if(isInstr) $('#timer').classList.remove('on');
+    $('#timer').classList.toggle('on', !isInstr);   // timer on every question, started manually
     view.classList.add('open'); viewOpen=true;
     applyAnswerVisibility(isInstr);
     $('#back-btn').focus();
@@ -531,15 +566,16 @@
   function applyAnswerVisibility(forceShow){
     const isInstr = !!curCat.isInstruction || forceShow===true;
     // Host always sees the answer. Projection hides until revealed. Instructions always show.
-    if(state.mode==='host' || isInstr){
-      aWrap.classList.remove('a-hidden');
-      $('#reveal-btn').textContent='Reveal answer';
-    }else{
-      aWrap.classList.add('a-hidden');
-    }
+    if(state.mode==='host' || isInstr) reveal();
+    else hideAnswer();
+  }
+  function hideAnswer(){
+    aWrap.classList.add('a-hidden');
+    $('#a-text').innerHTML='';            // nothing to read, measure or guess from
   }
   function reveal(){
     aWrap.classList.remove('a-hidden');
+    $('#a-text').innerHTML=curAnswerHTML;
   }
   function closeView(){
     view.classList.remove('open'); viewOpen=false; stopTimer();
@@ -558,7 +594,7 @@
   // click on the blurred answer also reveals (projection convenience)
   aWrap.addEventListener('click',()=>{ if(aWrap.classList.contains('a-hidden')) reveal(); });
 
-  /* ---------- timer (manual start, default 5s, click to +5) ---------- */
+  /* ---------- timer (manual start, default 7s, click again for +5s) ---------- */
   const TIMER_DEFAULT=7;
   let tRemain=TIMER_DEFAULT, tInt=null, tTotal=TIMER_DEFAULT;
   const arc=$('#timer-arc'); const CIRC=2*Math.PI*38;   // r=38 now
@@ -573,8 +609,10 @@
     stopTimer(); tRemain=TIMER_DEFAULT; tTotal=TIMER_DEFAULT;
     timerEl.classList.remove('done','warn');
     arc.style.strokeDasharray=CIRC;
-    paintTimer(); $('#timer-start').textContent='Start timer';
+    paintTimer(); setTimerLabel('Start timer');
   }
+  // keep the "T" shortcut hint on the button whatever its label
+  function setTimerLabel(t){ $('#timer-start').innerHTML=t+' <span class="kbd">T</span>'; }
   function stopTimer(){ if(tInt){clearInterval(tInt);tInt=null;} }
   function startTimer(){
     if(timerEl.classList.contains('done')){ resetTimer(); }   // restart after time-up
@@ -584,7 +622,7 @@
     }
     if(tRemain<=0){tRemain=TIMER_DEFAULT;tTotal=TIMER_DEFAULT;}
     timerEl.classList.remove('done');
-    paintTimer(); $('#timer-start').textContent='+5 seconds';
+    paintTimer(); setTimerLabel('+5 seconds');
     tInt=setInterval(()=>{
       tRemain--; paintTimer();
       if(tRemain<=0){ stopTimer(); tRemain=0; timeUp(); }
@@ -595,7 +633,7 @@
     timerEl.classList.add('done');
     $('#timer-num').textContent='Time';
     arc.style.strokeDashoffset=0;            // full red ring
-    $('#timer-start').textContent='Restart timer';
+    setTimerLabel('Restart timer');
     // brief full-screen flash so the whole room registers it
     const fl=$('#time-flash');
     fl.classList.add('show');
@@ -609,26 +647,48 @@
     teamsWrap.innerHTML='';
     state.scores.forEach((tm,idx)=>{
       const d=el('div','team');
+      const st=state.step;
       d.innerHTML='<span class="name"></span>'+
-        '<button data-d="-1" aria-label="minus">\u2212</button>'+
-        '<span class="pts">'+tm.pts+'</span>'+
-        '<button data-d="1" aria-label="plus">+</button>';
+        '<button data-d="-1" aria-label="minus '+st+'">\u2212'+st+'</button>'+
+        '<span class="pts" title="Click to type an exact score">'+tm.pts+'</span>'+
+        '<button data-d="1" aria-label="plus '+st+'">+'+st+'</button>'+
+        '<button class="del" aria-label="remove team" title="Remove team">\u00d7</button>';
       d.querySelector('.name').textContent=tm.name;
       d.querySelector('.name').title='Click to rename';
       d.querySelector('.name').style.cursor='pointer';
       d.querySelector('.name').addEventListener('click',()=>{
         const nn=prompt('Team name:',tm.name); if(nn){tm.name=nn;save();renderTeams();}
       });
-      d.querySelectorAll('button').forEach(b=>b.addEventListener('click',()=>{
-        tm.pts=Math.max(0,tm.pts+parseInt(b.dataset.d,10)*1); // 5-mark steps to match rounds
+      d.querySelectorAll('button[data-d]').forEach(b=>b.addEventListener('click',()=>{
+        tm.pts=Math.max(0,tm.pts+parseInt(b.dataset.d,10)*state.step);
         save();renderTeams();
       }));
+      d.querySelector('.pts').addEventListener('click',()=>{
+        const v=prompt('Exact score for '+tm.name+':',tm.pts);
+        if(v===null) return;
+        const n=parseInt(v,10);
+        if(!isNaN(n)&&n>=0){tm.pts=n;save();renderTeams();}
+      });
+      d.querySelector('.del').addEventListener('click',()=>{
+        if(confirm('Remove '+tm.name+' ('+tm.pts+' points)?')){state.scores.splice(idx,1);save();renderTeams();}
+      });
       teamsWrap.appendChild(d);
     });
   }
   $('#add-team').addEventListener('click',()=>{
     const n=prompt('Team / contestant name:','Team '+(state.scores.length+1));
     if(n){state.scores.push({name:n,pts:0});save();renderTeams();}
+  });
+
+  // points per click: 10 = full marks, 5 = half, 1 = fine adjustment
+  const stepBtns=document.querySelectorAll('.seg.step button');
+  function paintStep(){ stepBtns.forEach(b=>b.setAttribute('aria-pressed', +b.dataset.step===state.step)); }
+  stepBtns.forEach(b=>b.addEventListener('click',()=>{ state.step=+b.dataset.step; save(); paintStep(); renderTeams(); }));
+
+  $('#new-quiz').addEventListener('click',()=>{
+    if(confirm('Start a new quiz? This clears ALL scores and used marks for '+(QUIZ_META.book||'this quiz')+'.')){
+      state.used={}; state.scores=[]; save(); renderTeams(); renderBoard();
+    }
   });
 
   /* ---------- keyboard shortcuts ---------- */
@@ -641,6 +701,7 @@
   });
 
   /* ---------- boot ---------- */
+  paintStep();
   renderTeams();
   // Safety default: start in Projection unless Host was already unlocked this session.
   setMode(hostUnlocked ? 'host' : 'proj');
