@@ -31,8 +31,10 @@ For a projector setup: open the file on the projector and leave it in
 build would silently undo the edit). Keep the command for the live set here so
 anyone can rebuild exactly the same file (same seed = same tile order):
 
-    # Acts 15-28 (once the superintendent has approved the reviewed CSV)
-    python build_quiz_data.py acts_quiz_15_28_reviewed.csv --book "Acts 15 - 28" --shuffle --seed 1528
+    # Acts 15-28  <- LIVE now, built from the draft CSV (not yet reviewed).
+    # After the superintendent's review, save acts_quiz_15_28_reviewed.csv and
+    # re-run this command with that file name instead.
+    python build_quiz_data.py acts_quiz_15_28.csv --book "Acts 15 - 28" --shuffle --seed 1528
 
     # Acts 1-14 (seed recorded from now on; the earlier live order wasn't reproducible)
     python build_quiz_data.py acts_quiz_1_14_reviewed.csv --book "Acts 1 - 14" --shuffle --seed 114
